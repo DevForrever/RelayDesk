@@ -1,0 +1,16 @@
+services:
+  test-db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: relaydesk_test
+      POSTGRES_USER: relaydesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:55438:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U relaydesk -d relaydesk_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 20

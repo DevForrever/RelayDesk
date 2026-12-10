@@ -1,0 +1,14 @@
+.git
+.agents
+node_modules
+**/node_modules
+dist
+**/.next
+.env
+.env.*
+**/.env*
+*.tsbuildinfo
+*.log
+.DS_Store
+coverage
+.codex

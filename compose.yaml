@@ -1,0 +1,72 @@
+x-api: &api
+  profiles: ["app"]
+  image: relaydesk-api:local
+  build:
+    context: .
+    target: api
+  environment: &api-env
+    NODE_ENV: development
+    PORT: 4100
+    BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+    BETTER_AUTH_URL: http://localhost:4100
+    WEB_ORIGIN: http://localhost:3100
+    DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://relaydesk:${POSTGRES_PASSWORD}@postgres:5432/relaydesk}
+    SMTP_URL: smtp://mailpit:1025
+    MAIL_FROM: relaydesk@example.test
+
+services:
+  migrate:
+    <<: *api
+    environment:
+      <<: *api-env
+      DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-}
+    command: ["node", "dist/db/migrate.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *api
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    ports:
+      - "127.0.0.1:4100:4100"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  web:
+    profiles: ["app"]
+    build:
+      context: .
+      target: web
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3100:3100"
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:11037:1025"
+      - "127.0.0.1:18037:8025"
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: relaydesk
+      POSTGRES_USER: relaydesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:55437:5432"
+    volumes:
+      - relaydesk-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U relaydesk -d relaydesk"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+volumes:
+  relaydesk-db:

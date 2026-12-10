@@ -1,0 +1,59 @@
+import {
+    createParamDecorator,
+    ForbiddenException,
+    Injectable,
+    NotFoundException,
+    UnauthorizedException
+} from '@nestjs/common'
+import type { CanActivate, ExecutionContext } from '@nestjs/common'
+import type { Request } from 'express'
+import { fromNodeHeaders } from 'better-auth/node'
+import { and, eq } from 'drizzle-orm'
+import { z } from 'zod'
+import { auth } from './auth.js'
+import { db } from '../db/database.js'
+import { members } from '../db/schema.js'
+
+export type Actor = { id: string; email: string }
+export type Membership = typeof members.$inferSelect
+type ContextRequest = Request & { actor: Actor; membership: Membership }
+@Injectable()
+export class SessionGuard implements CanActivate {
+    async canActivate(context: ExecutionContext) {
+        const req = context.switchToHttp().getRequest<ContextRequest>()
+        const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+        if (!session) throw new UnauthorizedException()
+        req.actor = { id: session.user.id, email: session.user.email }
+        return true
+    }
+}
+@Injectable()
+export class WorkspaceGuard implements CanActivate {
+    async canActivate(context: ExecutionContext) {
+        const req = context.switchToHttp().getRequest<ContextRequest>()
+        const id = z.uuid().safeParse(req.params.wid)
+        if (!id.success) throw new NotFoundException()
+        const [member] = await db
+            .select()
+            .from(members)
+            .where(and(eq(members.userId, req.actor.id), eq(members.workspaceId, id.data), eq(members.active, true)))
+        if (!member) throw new NotFoundException()
+        req.membership = member
+        return true
+    }
+}
+export const CurrentUser = createParamDecorator(
+    (_, ctx: ExecutionContext) => ctx.switchToHttp().getRequest<ContextRequest>().actor
+)
+export const Member = createParamDecorator(
+    (_, ctx: ExecutionContext) => ctx.switchToHttp().getRequest<ContextRequest>().membership
+)
+export function staff(m: Membership) {
+    if (m.role === 'customer') throw new ForbiddenException()
+}
+export function manager(m: Membership) {
+    if (m.role !== 'owner' && m.role !== 'admin') throw new ForbiddenException()
+}
+export function owner(m: Membership) {
+    if (m.role !== 'owner') throw new ForbiddenException()
+}
