@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { priority, status } from '../db/schema.js'
+
 const body = z.string().trim().min(1).max(12000)
 const category = z.string().trim().min(1).max(60)
 export const newTicket = z.strictObject({

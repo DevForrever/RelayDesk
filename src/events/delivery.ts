@@ -1,8 +1,8 @@
-import { BadRequestException } from '@nestjs/common'
 import { createHmac } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { request } from 'node:https'
 import { isIP } from 'node:net'
+import { BadRequestException } from '@nestjs/common'
 import ipaddr from 'ipaddr.js'
 
 export async function destination(raw: string) {
@@ -15,12 +15,11 @@ export async function destination(raw: string) {
         throw new BadRequestException('Endpoint must resolve to a public address')
     return { url, ip: ips[0] }
 }
+
 export async function deliver(raw: string, body: string, id: string, secret: string) {
     const { url, ip } = await destination(raw)
     const timestamp = String(Math.floor(Date.now() / 1000))
-    const signature = createHmac('sha256', secret)
-        .update(timestamp + '.' + body)
-        .digest('hex')
+    const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')
     await new Promise<void>((resolve, reject) => {
         const req = request(
             url,

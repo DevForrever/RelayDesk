@@ -1,29 +1,24 @@
-'use client'
-import type { ReactNode } from 'react'
 import { ArrowUpRight, AudioLines, Inbox, LoaderCircle, Moon, Sun } from 'lucide-react'
-import { create } from 'zustand'
+import type { ReactNode } from 'react'
 import { Button } from './button'
-import { errorText } from '../api'
+
 export function Brand() {
     return (
         <span className='brand'>
-            <span className='brand-mark'>
+            <span className='brand-mark inline-grid size-8.5 place-items-center rounded-[9px] bg-[#6843d7] text-white'>
                 <AudioLines size={22} strokeWidth={2.7} />
             </span>
             RelayDesk
         </span>
     )
 }
-export const useTheme = create<{ dark: boolean; set: (dark: boolean) => void }>((set) => ({
-    dark: false,
-    set: (dark) => {
-        document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-        localStorage.setItem('relay-theme', dark ? 'dark' : 'light')
-        set({ dark })
-    }
-}))
+
 export function Theme() {
-    const { dark, set } = useTheme()
+    function toggleTheme() {
+        const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+        document.documentElement.dataset.theme = theme
+        localStorage.setItem('relay-theme', theme)
+    }
     return (
         <Button
             type='button'
@@ -31,45 +26,52 @@ export function Theme() {
             size='icon'
             title='Toggle theme'
             aria-label='Toggle theme'
-            onClick={() => set(!dark)}
+            onClick={toggleTheme}
         >
-            {dark ? <Sun /> : <Moon />}
+            <Sun className='sun' />
+            <Moon className='moon' />
         </Button>
     )
 }
+
 export function ErrorLine({ error }: { error: unknown }) {
     return error ? (
         <p className='error' role='alert'>
-            {errorText(error)}
+            {error instanceof Error ? error.message : 'Request failed'}
         </p>
     ) : null
 }
+
 export function Loading() {
     return (
-        <div className='loading' role='status'>
-            <LoaderCircle size={19} className='animate-spin' /> Loading…
+        <div className='flex items-center justify-center gap-2.5 p-9 text-(--muted)' role='status'>
+            <LoaderCircle size={19} className='motion-safe:animate-spin' /> Loading…
         </div>
     )
 }
+
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
     return (
-        <div className='empty'>
+        <div className='flex min-h-60 flex-col items-center justify-center px-5 py-9 text-center'>
             <span className='empty-icon'>
                 <Inbox size={25} />
             </span>
             <h3>{title}</h3>
-            {children && <p>{children}</p>}
+            {children && <p className='mt-1.75 max-w-87.5 text-[13px] text-(--muted)'>{children}</p>}
         </div>
     )
 }
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
     return (
-        <label className='field'>
-            <span>{label}</span>
+        // biome-ignore lint/a11y/noLabelWithoutControl: the nested form control is supplied by the caller.
+        <label className='field flex flex-col gap-1.75'>
+            <span className='field-name'>{label}</span>
             {children}
         </label>
     )
 }
+
 export function Heading({
     title,
     description,
@@ -89,9 +91,10 @@ export function Heading({
         </header>
     )
 }
+
 export function PortalLink({ id }: { id: string }) {
     return (
-        <a className='text-link' href={'/join?portal=' + id} target='_blank' rel='noreferrer'>
+        <a className='text-link' href={`/join?portal=${id}`} target='_blank' rel='noreferrer'>
             Customer portal <ArrowUpRight size={15} />
         </a>
     )

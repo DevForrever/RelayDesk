@@ -1,14 +1,14 @@
 'use client'
-import { saveJoin } from '@/entities/join'
-import { formText } from '@/shared/utils'
-import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowRight, Eye, EyeOff, Headphones, Mail } from 'lucide-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { ArrowRight, Eye, EyeOff, Headphones, Mail } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { Brand, Theme, Field, ErrorLine } from '@/shared/ui/common'
-import { Button } from '@/shared/ui/button'
-import { api, read } from '@/shared/api'
+import { useEffect, useState } from 'react'
 import type { Session } from '@/entities/desk'
+import { saveJoin } from '@/entities/join'
+import { api } from '@/shared/api'
+import { Button } from '@/shared/ui/button'
+import { Brand, ErrorLine, Field, Theme } from '@/shared/ui/common'
+import { formText, submitForm } from '@/shared/utils'
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset'
 const captions = {
@@ -17,12 +17,13 @@ const captions = {
     forgot: ['Reset your password', 'We’ll send a reset link to your work email.', 'Send reset link'],
     reset: ['New password', 'Use at least 10 characters.', 'Save password']
 }
+
 export function AuthView({ join = false, reset = false }: { join?: boolean; reset?: boolean }) {
     const router = useRouter()
     const [mode, setMode] = useState<Mode>(reset ? 'reset' : 'login')
-    const [show, setShow] = useState(false),
-        [notice, setNotice] = useState('')
-    const session = useQuery({ queryKey: ['session'], queryFn: () => read<Session | null>('/auth/get-session') })
+    const [show, setShow] = useState(false)
+    const [notice, setNotice] = useState('')
+    const session = useQuery({ queryKey: ['session'], queryFn: () => api<Session | null>('/auth/get-session') })
     const [ready, setReady] = useState(false)
     useEffect(() => {
         if (join) saveJoin(new URL(location.href))
@@ -33,15 +34,15 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
     }, [ready, session.data, reset, router])
     const mutation = useMutation({
         mutationFn: async (form: FormData) => {
-            const email = formText(form, 'email').trim(),
-                password = formText(form, 'password')
+            const email = formText(form, 'email').trim()
+            const password = formText(form, 'password')
             if (mode === 'forgot') {
-                await api.post('/auth/request-password-reset', { email, redirectTo: location.origin + '/reset' })
+                await api('/auth/request-password-reset', 'POST', { email, redirectTo: `${location.origin}/reset` })
                 setNotice('If an account exists for this email, you will receive a reset link.')
                 return
             }
             if (mode === 'reset') {
-                await api.post('/auth/reset-password', {
+                await api('/auth/reset-password', 'POST', {
                     token: new URLSearchParams(location.search).get('token'),
                     newPassword: password
                 })
@@ -49,16 +50,17 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                 setNotice('Password updated. Sign in with your new password.')
                 return
             }
-            const { data } = await api.post<{ token: string | null }>(
+            const { token } = await api<{ token: string | null }>(
                 mode === 'register' ? '/auth/sign-up/email' : '/auth/sign-in/email',
+                'POST',
                 {
                     email,
                     password,
                     ...(mode === 'register' && { name: formText(form, 'name') }),
-                    callbackURL: location.origin + '/desk'
+                    callbackURL: `${location.origin}/desk`
                 }
             )
-            if (mode === 'register' && !data.token) {
+            if (mode === 'register' && !token) {
                 setNotice('Check your email and follow the link to verify your address.')
                 return
             }
@@ -71,15 +73,11 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
         setNotice('')
         setShow(false)
     }
-    function submit(e: FormEvent<HTMLFormElement>) {
-        e.preventDefault()
-        mutation.mutate(new FormData(e.currentTarget))
-    }
     const [title, description, action] = captions[mode]
     return (
         <main className='auth-page'>
             <section className='auth-side'>
-                <header className='auth-header'>
+                <header className='auth-header flex items-center justify-between'>
                     <Brand />
                     <Theme />
                 </header>
@@ -90,8 +88,9 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                     <h1>{title}</h1>
                     <p className='auth-sub'>{join ? 'Sign in to join this workspace.' : description}</p>
                     {(mode === 'login' || mode === 'register') && (
-                        <div className='tabs auth-tabs'>
+                        <div className='tabs auth-tabs mb-6.5'>
                             <button
+                                type='button'
                                 disabled={!ready || mutation.isPending}
                                 aria-pressed={mode === 'login'}
                                 onClick={() => switchMode('login')}
@@ -99,6 +98,7 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                                 Sign in
                             </button>
                             <button
+                                type='button'
                                 disabled={!ready || mutation.isPending}
                                 aria-pressed={mode === 'register'}
                                 onClick={() => switchMode('register')}
@@ -107,7 +107,7 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                             </button>
                         </div>
                     )}
-                    <form method='post' key={mode} onSubmit={submit} className='form-stack'>
+                    <form method='post' key={mode} onSubmit={submitForm(mutation.mutate)} className='form-stack'>
                         {mode === 'register' && (
                             <Field label='Name'>
                                 <input
@@ -121,7 +121,7 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                         )}
                         {mode !== 'reset' && (
                             <Field label='Work email'>
-                                <span className='input-icon'>
+                                <span className='input-icon relative flex items-center'>
                                     <Mail size={17} />
                                     <input
                                         required
@@ -135,7 +135,7 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                         )}
                         {mode !== 'forgot' && (
                             <div>
-                                <div className='field-label'>
+                                <div className='field-label mb-1.75 flex items-center justify-between'>
                                     <label htmlFor='auth-password'>Password</label>
                                     {mode === 'login' && (
                                         <button
@@ -147,7 +147,7 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                                         </button>
                                     )}
                                 </div>
-                                <div className='password'>
+                                <div className='password relative flex items-center'>
                                     <input
                                         id='auth-password'
                                         required
@@ -161,6 +161,7 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                                     />
                                     <button
                                         type='button'
+                                        className='absolute right-1.5 grid size-8.25 place-items-center text-(--muted)'
                                         aria-label={show ? 'Hide password' : 'Show password'}
                                         onClick={() => setShow(!show)}
                                     >
@@ -175,28 +176,28 @@ export function AuthView({ join = false, reset = false }: { join?: boolean; rese
                                 {notice}
                             </p>
                         )}
-                        <Button disabled={!ready || mutation.isPending}>
+                        <Button type='submit' disabled={!ready || mutation.isPending}>
                             {action}
-                            <ArrowRight size={17} />
+                            <ArrowRight className='absolute right-4.25' size={17} />
                         </Button>
                     </form>
                     {mode === 'forgot' || mode === 'reset' ? (
-                        <button className='text-link below' onClick={() => switchMode('login')}>
+                        <button type='button' className='text-link mt-5' onClick={() => switchMode('login')}>
                             Back to sign in
                         </button>
                     ) : null}
                 </div>
-                <footer className='auth-footer'>
+                <footer className='auth-footer flex items-center justify-between gap-3 text-[11px] text-(--muted)'>
                     <span>© RelayDesk {new Date().getFullYear()}</span>
                 </footer>
             </section>
             <aside className='auth-art' aria-label='Customer support platform'>
                 <div className='art-copy'>
-                    <div className='rule' />
+                    <div className='mb-5 h-0.75 w-8.75 rounded-xs bg-[#c6abff]' />
                     <h2>
                         Support
                         <br />
-                        on call<span>.</span>
+                        on call<span className='text-[#c4a6ff]'>.</span>
                     </h2>
                     <p>
                         Your tickets, team and customers

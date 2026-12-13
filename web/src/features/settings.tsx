@@ -1,46 +1,44 @@
-'use client'
 import { useQuery } from '@tanstack/react-query'
 import { Trash2, Webhook } from 'lucide-react'
-import { api, read, useAction } from '@/shared/api'
 import { base, type Workspace } from '@/entities/desk'
+import { api, useAction } from '@/shared/api'
+import { Button } from '@/shared/ui/button'
 import { ErrorLine, Field, Heading, PortalLink } from '@/shared/ui/common'
 import { CopyValue } from '@/shared/ui/copy-value'
-import { formText } from '@/shared/utils'
-import { Button } from '@/shared/ui/button'
+import { formText, submitForm } from '@/shared/utils'
+
 export function Settings({ space }: { space: Workspace }) {
     const path = base(space)
     const hooks = useQuery({
         queryKey: ['hooks', space.id],
-        queryFn: () => read<{ id: string; url: string; latestState: string | null }[]>(path + '/webhooks')
+        queryFn: () => api<{ id: string; url: string; latestState: string | null }[]>(`${path}/webhooks`)
     })
     const rename = useAction([['workspaces']], (settings: { name?: string; portalOpen?: boolean }) =>
-        api.patch(path, settings)
+        api(path, 'PATCH', settings)
     )
-    const addHook = useAction(
-        [['hooks', space.id]],
-        async (url: string) => (await api.post<{ secret: string }>(path + '/webhooks', { url })).data
+    const addHook = useAction([['hooks', space.id]], (url: string) =>
+        api<{ secret: string }>(`${path}/webhooks`, 'POST', { url })
     )
-    const remove = useAction([['hooks', space.id]], (id: string) => api.delete(path + '/webhooks/' + id))
+    const remove = useAction([['hooks', space.id]], (id: string) => api(`${path}/webhooks/${id}`, 'DELETE'))
     return (
         <>
             <Heading title='Workspace settings' />
             <section className='panel form-panel'>
                 <h3>Workspace</h3>
                 <form
-                    className='inline-form'
-                    onSubmit={(e) => {
-                        e.preventDefault()
-                        rename.mutate({ name: formText(new FormData(e.currentTarget), 'name') })
-                    }}
+                    className='inline-form flex flex-wrap items-end gap-3'
+                    onSubmit={submitForm((form) => rename.mutate({ name: formText(form, 'name') }))}
                 >
                     <Field label='Name'>
                         <input name='name' defaultValue={space.name} required maxLength={80} />
                     </Field>
-                    <Button disabled={rename.isPending}>Save changes</Button>
+                    <Button type='submit' disabled={rename.isPending}>
+                        Save changes
+                    </Button>
                 </form>
                 <ErrorLine error={rename.error} />
                 {rename.isSuccess && <small role='status'>Changes saved</small>}
-                <label className='portal-switch'>
+                <label className='portal-switch mt-4.5 flex items-center gap-2'>
                     <input
                         type='checkbox'
                         checked={space.portalOpen}
@@ -58,16 +56,13 @@ export function Settings({ space }: { space: Workspace }) {
                 </h3>
                 <p>Receive signed ticket events at an HTTPS endpoint.</p>
                 <form
-                    className='inline-form'
-                    onSubmit={(e) => {
-                        e.preventDefault()
-                        addHook.mutate(formText(new FormData(e.currentTarget), 'url'))
-                    }}
+                    className='inline-form flex flex-wrap items-end gap-3'
+                    onSubmit={submitForm((form) => addHook.mutate(formText(form, 'url')))}
                 >
                     <Field label='Endpoint URL'>
                         <input required name='url' type='url' placeholder='https://example.com/events' />
                     </Field>
-                    <Button variant='outline' disabled={addHook.isPending}>
+                    <Button type='submit' variant='outline' disabled={addHook.isPending}>
                         Connect
                     </Button>
                 </form>
@@ -75,7 +70,7 @@ export function Settings({ space }: { space: Workspace }) {
                 {addHook.data && <CopyValue value={addHook.data.secret} label='Signing secret · shown only once' />}
                 {hooks.data?.map((h) => (
                     <div className='list-row' key={h.id}>
-                        <div className='grow'>
+                        <div className='min-w-0 flex-1'>
                             <strong>{h.url}</strong>
                             <small>{h.latestState || 'No events yet'}</small>
                         </div>

@@ -1,11 +1,5 @@
 'use client'
-import { clearJoin, readJoin, type JoinIntent } from '@/entities/join'
-import { formText } from '@/shared/utils'
-import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter, useSearchParams } from 'next/navigation'
-import Link from 'next/link'
-import { io } from 'socket.io-client'
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
     Activity,
     Bell,
@@ -23,24 +17,30 @@ import {
     Users,
     X
 } from 'lucide-react'
-import { api, apiOrigin, read, useAction } from '@/shared/api'
-import { base, deskHref, roles, type Notice, type Session, type Workspace } from '@/entities/desk'
-import { Brand, ErrorLine, Field, Heading, Loading, PortalLink, Theme } from '@/shared/ui/common'
-import { Button } from '@/shared/ui/button'
-import { Inbox, NewTicket, TicketDetail } from '@/features/tickets'
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import { io } from 'socket.io-client'
+import { base, deskHref, type Notice, roles, type Session, type Workspace } from '@/entities/desk'
+import { clearJoin, type JoinIntent, readJoin } from '@/entities/join'
 import { Analytics } from '@/features/analytics'
 import { Notifications } from '@/features/notifications'
 import { Profile } from '@/features/profile'
 import { Settings } from '@/features/settings'
 import { Team } from '@/features/team'
+import { Inbox, NewTicket, TicketDetail } from '@/features/tickets'
+import { api, apiOrigin, useAction } from '@/shared/api'
+import { Button } from '@/shared/ui/button'
+import { Brand, ErrorLine, Field, Heading, Loading, PortalLink, Theme } from '@/shared/ui/common'
+import { formText, submitForm } from '@/shared/utils'
 
 function CreateSpace({ cancel }: { cancel?: () => void }) {
     const router = useRouter()
     const create = useAction(
         [['workspaces']],
-        async (name: string) => (await api.post<{ id: string }>('/workspaces', { name })).data,
+        (name: string) => api<{ id: string }>('/workspaces', 'POST', { name }),
         (space) => {
-            router.replace('/desk?w=' + space.id)
+            router.replace(`/desk?w=${space.id}`)
             cancel?.()
         }
     )
@@ -50,18 +50,12 @@ function CreateSpace({ cancel }: { cancel?: () => void }) {
                 <Building2 />
             </div>
             <Heading title='New workspace' description='Bring your support team and tickets together.' />
-            <form
-                className='form-stack'
-                onSubmit={(e) => {
-                    e.preventDefault()
-                    create.mutate(formText(new FormData(e.currentTarget), 'name'))
-                }}
-            >
+            <form className='form-stack' onSubmit={submitForm((form) => create.mutate(formText(form, 'name')))}>
                 <Field label='Company name'>
                     <input required name='name' maxLength={80} placeholder='Workspace name' />
                 </Field>
                 <ErrorLine error={create.error} />
-                <Button disabled={create.isPending}>
+                <Button type='submit' disabled={create.isPending}>
                     <Plus />
                     Create workspace
                 </Button>
@@ -74,6 +68,7 @@ function CreateSpace({ cancel }: { cancel?: () => void }) {
         </section>
     )
 }
+
 const sections = [
     { id: 'tickets', title: 'Tickets', icon: InboxIcon },
     { id: 'notifications', title: 'Notifications', icon: Bell },
@@ -82,63 +77,12 @@ const sections = [
     { id: 'customers', title: 'Customers', icon: Contact },
     { id: 'settings', title: 'Settings', icon: Settings2 }
 ]
-export function Desk() {
-    const router = useRouter(),
-        params = useSearchParams(),
-        client = useQueryClient()
-    const [mobile, setMobile] = useState(false),
-        [creating, setCreating] = useState(false),
-        [live, setLive] = useState(false)
-    const [pendingJoin, setPendingJoin] = useState<JoinIntent | null>(null),
-        [hydrated, setHydrated] = useState(false)
+
+function useLiveUpdates(userId?: string) {
+    const client = useQueryClient()
+    const [live, setLive] = useState(false)
     useEffect(() => {
-        setPendingJoin(readJoin())
-        setHydrated(true)
-    }, [])
-    const session = useQuery({ queryKey: ['session'], queryFn: () => read<Session | null>('/auth/get-session') })
-    const user = session.data?.user
-    useEffect(() => {
-        if (session.isSuccess && !user) router.replace('/')
-    }, [session.isSuccess, user, router])
-    const spaces = useQuery({
-        queryKey: ['workspaces', user?.id],
-        queryFn: () => read<Workspace[]>('/workspaces'),
-        enabled: !!user
-    })
-    const space = spaces.data?.find((w) => w.id === params.get('w')) ?? spaces.data?.[0]
-    const view = params.get('v') || 'tickets',
-        id = params.get('ticket')
-    const notices = useQuery({
-        queryKey: ['notices', space?.id, space?.role],
-        queryFn: () => read<Notice[]>(base(space!) + '/notifications'),
-        enabled: !!space
-    })
-    const join = useAction(
-        [['workspaces']],
-        async () => {
-            if (!pendingJoin) throw Error('Invalid link')
-            return (
-                await api.post<{ id: string }>(
-                    'invite' in pendingJoin ? '/workspaces/accept' : '/workspaces/' + pendingJoin.portal + '/join',
-                    'invite' in pendingJoin ? { token: pendingJoin.invite } : {}
-                )
-            ).data
-        },
-        (s) => {
-            clearJoin()
-            setPendingJoin(null)
-            router.replace('/desk?w=' + s.id)
-        }
-    )
-    const logout = useMutation({
-        mutationFn: () => api.post('/auth/sign-out'),
-        onSuccess: () => {
-            client.clear()
-            location.replace('/')
-        }
-    })
-    useEffect(() => {
-        if (!user?.id) return
+        if (!userId) return
         const socket = io(apiOrigin, { transports: ['websocket'], withCredentials: true })
         const refresh = () => {
             void client.invalidateQueries()
@@ -165,10 +109,55 @@ export function Desk() {
             clearInterval(poll)
             socket.disconnect()
         }
-    }, [user?.id, client])
+    }, [userId, client])
+    return live
+}
+
+export function Desk() {
+    const router = useRouter()
+    const params = useSearchParams()
+    const client = useQueryClient()
+    const [mobile, setMobile] = useState(false)
+    const [creating, setCreating] = useState(false)
+    const [pendingJoin, setPendingJoin] = useState<JoinIntent | null>()
+    useEffect(() => setPendingJoin(readJoin()), [])
+    const session = useQuery({ queryKey: ['session'], queryFn: () => api<Session | null>('/auth/get-session') })
+    const user = session.data?.user
+    const live = useLiveUpdates(user?.id)
     useEffect(() => {
-        setMobile(false)
-    }, [view, id, space?.id])
+        if (session.isSuccess && !user) router.replace('/')
+    }, [session.isSuccess, user, router])
+    const spaces = useQuery({
+        queryKey: ['workspaces', user?.id],
+        queryFn: () => api<Workspace[]>('/workspaces'),
+        enabled: !!user
+    })
+    const space = spaces.data?.find((w) => w.id === params.get('w')) ?? spaces.data?.[0]
+    const view = params.get('v') || 'tickets'
+    const id = params.get('ticket')
+    const notices = useQuery({
+        queryKey: ['notices', space?.id, space?.role],
+        queryFn: space ? () => api<Notice[]>(`${base(space)}/notifications`) : skipToken
+    })
+    const join = useAction(
+        [['workspaces']],
+        (intent: JoinIntent) => {
+            if ('invite' in intent) return api<{ id: string }>('/workspaces/accept', 'POST', { token: intent.invite })
+            return api<{ id: string }>(`/workspaces/${intent.portal}/join`, 'POST', {})
+        },
+        (s) => {
+            clearJoin()
+            setPendingJoin(null)
+            router.replace(`/desk?w=${s.id}`)
+        }
+    )
+    const logout = useMutation({
+        mutationFn: () => api('/auth/sign-out', 'POST'),
+        onSuccess: () => {
+            client.clear()
+            location.replace('/')
+        }
+    })
     if (session.error || spaces.error)
         return (
             <main className='onboarding'>
@@ -183,24 +172,25 @@ export function Desk() {
                 </Button>
             </main>
         )
-    if (!hydrated || !user || !spaces.data) return <Loading />
+    if (pendingJoin === undefined || !user || !spaces.data) return <Loading />
     if (pendingJoin)
         return (
             <main className='onboarding'>
                 <Brand />
                 <Heading
                     title={'invite' in pendingJoin ? 'Accept invitation' : 'Join the customer portal'}
-                    description={'Signed in as ' + user.email}
+                    description={`Signed in as ${user.email}`}
                 />
                 <div className='form-stack'>
                     <ErrorLine error={join.error ?? logout.error} />
-                    <Button disabled={join.isPending} onClick={() => join.mutate(undefined)}>
+                    <Button disabled={join.isPending} onClick={() => join.mutate(pendingJoin)}>
                         Continue
                     </Button>
                     <Button variant='outline' onClick={() => logout.mutate()}>
                         Switch account
                     </Button>
                     <button
+                        type='button'
                         className='text-link'
                         onClick={() => {
                             clearJoin()
@@ -215,9 +205,9 @@ export function Desk() {
     if (!space || creating)
         return (
             <main>
-                <header className='onboard-header'>
+                <header className='onboard-header flex items-center justify-between'>
                     <Brand />
-                    <div>
+                    <div className='flex items-center gap-2.5'>
                         <Theme />
                         <Button variant='ghost' onClick={() => logout.mutate()}>
                             Sign out
@@ -233,33 +223,54 @@ export function Desk() {
             ? ['tickets', 'notifications'].includes(s.id)
             : s.id !== 'settings' || ['owner', 'admin'].includes(space.role)
     )
-    const current = nav.find((s) => s.id === view),
-        unread = notices.data?.filter((n) => !n.read).length ?? 0
+    const current = nav.find((section) => section.id === view)
+    const unread = notices.data?.filter((notice) => !notice.read).length ?? 0
+
+    let content = <Inbox space={space} />
+    if (view === 'profile') content = <Profile session={{ user }} />
+    else if (view === 'new') content = <NewTicket space={space} />
+    else if (view === 'tickets' && id) content = <TicketDetail key={id} space={space} id={id} />
+    else if (current?.id === 'notifications') content = <Notifications space={space} />
+    else if (current?.id === 'analytics') content = <Analytics space={space} />
+    else if (current?.id === 'settings') content = <Settings space={space} />
+    else if (current?.id === 'team' || current?.id === 'customers') {
+        content = <Team key={view} space={space} customers={view === 'customers'} />
+    }
+
     return (
         <div className='shell'>
-            {mobile && <button className='scrim' aria-label='Close menu' onClick={() => setMobile(false)} />}
-            <aside className={'sidebar ' + (mobile ? 'shown' : '')}>
+            {mobile && (
+                <button type='button' className='scrim' aria-label='Close menu' onClick={() => setMobile(false)} />
+            )}
+            <aside className={`sidebar ${mobile ? 'shown' : ''}`}>
                 <div className='sidebar-brand'>
                     <Brand />
-                    <button className='mobile-only' aria-label='Close menu' onClick={() => setMobile(false)}>
+                    <button
+                        type='button'
+                        className='mobile-only'
+                        aria-label='Close menu'
+                        onClick={() => setMobile(false)}
+                    >
                         <X />
                     </button>
                 </div>
                 <div className='workspace-select'>
-                    <span className='workspace-icon'>
+                    <span className='workspace-icon inline-grid size-8.25 place-items-center rounded-[9px]'>
                         <Building2 size={18} />
                     </span>
-                    <div>
-                        <small>Workspace</small>
+                    <div className='min-w-0 flex-1'>
+                        <small className='block text-[10px]'>Workspace</small>
                         <strong>{space.name}</strong>
                     </div>
                     <ChevronDown size={14} />
                     <select
+                        className='absolute inset-0 opacity-0'
                         aria-label='Switch workspace'
                         value={space.id}
                         onChange={(e) => {
+                            setMobile(false)
                             if (e.target.value === 'new') setCreating(true)
-                            else router.push('/desk?w=' + e.target.value)
+                            else router.push(`/desk?w=${e.target.value}`)
                         }}
                     >
                         {spaces.data.map((w) => (
@@ -270,24 +281,29 @@ export function Desk() {
                         <option value='new'>+ Create workspace</option>
                     </select>
                 </div>
-                <nav>
+                <nav className='flex flex-col gap-1'>
                     {nav.map((s) => (
                         <Link
                             key={s.id}
                             className={current?.id === s.id || (view === 'new' && s.id === 'tickets') ? 'active' : ''}
                             href={deskHref(space, s.id)}
+                            onNavigate={() => setMobile(false)}
                         >
                             <s.icon size={18} />
                             {s.title}
-                            {s.id === 'notifications' && unread > 0 && <b>{unread}</b>}
+                            {s.id === 'notifications' && unread > 0 && <b className='ml-auto text-[11px]'>{unread}</b>}
                         </Link>
                     ))}
                 </nav>
-                <div className='sidebar-bottom'>
+                <div className='sidebar-bottom mt-auto pt-7.5'>
                     {space.role !== 'customer' && space.portalOpen && <PortalLink id={space.id} />}
-                    <Link className='profile-link' href={deskHref(space, 'profile')}>
+                    <Link
+                        className='profile-link'
+                        href={deskHref(space, 'profile')}
+                        onNavigate={() => setMobile(false)}
+                    >
                         <span className='avatar'>{user.name.slice(0, 1)}</span>
-                        <span className='grow'>
+                        <span className='min-w-0 flex-1'>
                             <strong>{user.name}</strong>
                             <small>{roles[space.role]}</small>
                         </span>
@@ -297,13 +313,18 @@ export function Desk() {
             </aside>
             <div className='main-pane'>
                 <header className='topbar'>
-                    <button aria-label='Open menu' className='mobile-only' onClick={() => setMobile(true)}>
+                    <button
+                        type='button'
+                        aria-label='Open menu'
+                        className='mobile-only'
+                        onClick={() => setMobile(true)}
+                    >
                         <Menu />
                     </button>
-                    <span className='crumb'>{space.name}</span>
+                    <span className='max-w-[28%] truncate text-(--muted)'>{space.name}</span>
                     <ChevronRight size={14} />
                     <strong>{current?.title ?? (view === 'profile' ? 'Profile' : 'Tickets')}</strong>
-                    <div className='grow' />
+                    <div className='min-w-0 flex-1' />
                     <span className='connection' title='Live updates'>
                         <Activity size={14} />
                         {live ? 'Connected' : 'Connecting'}
@@ -321,23 +342,7 @@ export function Desk() {
                 </header>
                 <main className='content' key={space.id + space.role}>
                     <ErrorLine error={logout.error} />
-                    {view === 'profile' ? (
-                        <Profile session={{ user }} />
-                    ) : view === 'new' ? (
-                        <NewTicket space={space} />
-                    ) : view === 'tickets' && id ? (
-                        <TicketDetail key={id} space={space} id={id} />
-                    ) : current?.id === 'notifications' ? (
-                        <Notifications space={space} />
-                    ) : current?.id === 'analytics' ? (
-                        <Analytics space={space} />
-                    ) : current?.id === 'team' || current?.id === 'customers' ? (
-                        <Team key={view} space={space} customers={view === 'customers'} />
-                    ) : current?.id === 'settings' ? (
-                        <Settings space={space} />
-                    ) : (
-                        <Inbox space={space} />
-                    )}
+                    {content}
                 </main>
             </div>
         </div>

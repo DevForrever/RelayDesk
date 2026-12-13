@@ -4,6 +4,7 @@ import '@fontsource-variable/manrope'
 import '@fontsource-variable/dm-sans'
 import './globals.css'
 import { Providers } from './providers'
+
 export const metadata: Metadata = {
     title: 'RelayDesk — Support workspace',
     description: 'Tickets, conversations and support analytics in one workspace.',

@@ -26,6 +26,7 @@ export class NotificationsService {
             return label && end >= 0 ? { ...row, title: label + row.title.slice(end) } : row
         })
     }
+
     async markRead(member: Membership) {
         await db
             .update(notices)

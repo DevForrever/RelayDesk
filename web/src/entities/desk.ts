@@ -38,7 +38,7 @@ const dateTimeFormat = new Intl.DateTimeFormat('en-US', {
     minute: '2-digit'
 })
 export const date = (value: string) => dateTimeFormat.format(new Date(value))
-export const base = (s: Workspace) => '/workspaces/' + s.id
+export const base = (s: Workspace) => `/workspaces/${s.id}`
 
 export const deskHref = (space: Workspace, view = 'tickets', ticket?: string) =>
-    '/desk?' + new URLSearchParams({ w: space.id, v: view, ...(ticket && { ticket }) })
+    `/desk?${new URLSearchParams({ w: space.id, v: view, ...(ticket && { ticket }) })}`

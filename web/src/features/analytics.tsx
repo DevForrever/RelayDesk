@@ -1,29 +1,36 @@
-'use client'
 import { useQuery } from '@tanstack/react-query'
 import { CheckCheck, Clock3, Inbox, Timer } from 'lucide-react'
 import { base, type Report, type Workspace } from '@/entities/desk'
-import { read } from '@/shared/api'
-import { Heading, ErrorLine, Loading } from '@/shared/ui/common'
-const duration = (minutes: number | null) =>
-    minutes === null ? '—' : minutes >= 60 ? Math.round(minutes / 6) / 10 + ' hr' : Math.round(minutes) + ' min'
+import { api } from '@/shared/api'
+import { ErrorLine, Heading, Loading } from '@/shared/ui/common'
+
+function duration(minutes: number | null) {
+    if (minutes === null) return '—'
+    if (minutes < 60) return `${Math.round(minutes)} min`
+    return `${Math.round(minutes / 6) / 10} hr`
+}
+
 export function Analytics({ space }: { space: Workspace }) {
-    const q = useQuery({ queryKey: ['analytics', space.id], queryFn: () => read<Report>(base(space) + '/analytics') })
-    const d = q.data
-    if (!d) return q.error ? <ErrorLine error={q.error} /> : <Loading />
-    const max = Math.max(1, ...d.trend.flatMap((v) => [v.opened, v.resolved]))
+    const analytics = useQuery({
+        queryKey: ['analytics', space.id],
+        queryFn: () => api<Report>(`${base(space)}/analytics`)
+    })
+    const report = analytics.data
+    if (!report) return analytics.error ? <ErrorLine error={analytics.error} /> : <Loading />
+    const max = Math.max(1, ...report.trend.flatMap((day) => [day.opened, day.resolved]))
     return (
         <>
             <Heading title='Analytics' description='Review your team’s workload and ticket activity.' />
             <div className='metrics'>
                 {[
-                    { title: 'Total tickets', value: d.total, icon: Inbox },
-                    { title: 'Resolved', value: d.resolved, icon: CheckCheck },
-                    { title: 'Time to first response', value: duration(d.responseMinutes), icon: Clock3 },
-                    { title: 'Time to resolution', value: duration(d.resolutionMinutes), icon: Timer }
+                    { title: 'Total tickets', value: report.total, icon: Inbox },
+                    { title: 'Resolved', value: report.resolved, icon: CheckCheck },
+                    { title: 'Time to first response', value: duration(report.responseMinutes), icon: Clock3 },
+                    { title: 'Time to resolution', value: duration(report.resolutionMinutes), icon: Timer }
                 ].map(({ title, value, icon: Icon }) => (
                     <div className='panel stat' key={title}>
-                        <Icon />
-                        <span>{title}</span>
+                        <Icon className='w-4.5 text-(--accent)' />
+                        <span className='text-[12px] text-(--muted)'>{title}</span>
                         <strong>{value}</strong>
                     </div>
                 ))}
@@ -41,28 +48,28 @@ export function Analytics({ space }: { space: Workspace }) {
                     </div>
                 </div>
                 <div className='chart'>
-                    {d.trend.map((v) => (
+                    {report.trend.map((day) => (
                         <div
-                            className='chart-col'
-                            key={v.day}
-                            title={v.day + ' · Created ' + v.opened + ' · Resolved ' + v.resolved}
+                            className='flex min-w-0 flex-1 flex-col gap-2 text-center'
+                            key={day.day}
+                            title={`${day.day} · Created ${day.opened} · Resolved ${day.resolved}`}
                         >
-                            <div className='bars'>
-                                <i style={{ height: (100 * v.opened) / max + '%' }} />
-                                <i style={{ height: (100 * v.resolved) / max + '%' }} />
+                            <div className='bars flex flex-1 items-end justify-center gap-0.5 border-b border-(--line)'>
+                                <i style={{ height: `${(100 * day.opened) / max}%` }} />
+                                <i style={{ height: `${(100 * day.resolved) / max}%` }} />
                             </div>
-                            <small>{v.day.slice(-2)}</small>
+                            <small className='text-[10px]'>{day.day.slice(-2)}</small>
                         </div>
                     ))}
                 </div>
             </section>
             <section className='panel form-panel'>
                 <h3>Team workload</h3>
-                {d.workload.map((p) => (
-                    <div key={p.id} className='list-row'>
-                        <span className='avatar'>{p.name.slice(0, 1)}</span>
-                        <strong className='grow'>{p.name}</strong>
-                        <span>{p.active} active</span>
+                {report.workload.map((member) => (
+                    <div key={member.id} className='list-row'>
+                        <span className='avatar'>{member.name.slice(0, 1)}</span>
+                        <strong className='min-w-0 flex-1'>{member.name}</strong>
+                        <span>{member.active} active</span>
                     </div>
                 ))}
             </section>

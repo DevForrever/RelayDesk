@@ -1,3 +1,4 @@
+import type { CanActivate, ExecutionContext } from '@nestjs/common'
 import {
     createParamDecorator,
     ForbiddenException,
@@ -5,14 +6,13 @@ import {
     NotFoundException,
     UnauthorizedException
 } from '@nestjs/common'
-import type { CanActivate, ExecutionContext } from '@nestjs/common'
-import type { Request } from 'express'
 import { fromNodeHeaders } from 'better-auth/node'
 import { and, eq } from 'drizzle-orm'
+import type { Request } from 'express'
 import { z } from 'zod'
-import { auth } from './auth.js'
 import { db } from '../db/database.js'
 import { members } from '../db/schema.js'
+import { auth } from './auth.js'
 
 export type Actor = { id: string; email: string }
 export type Membership = typeof members.$inferSelect
@@ -27,6 +27,7 @@ export class SessionGuard implements CanActivate {
         return true
     }
 }
+
 @Injectable()
 export class WorkspaceGuard implements CanActivate {
     async canActivate(context: ExecutionContext) {
@@ -48,12 +49,14 @@ export const CurrentUser = createParamDecorator(
 export const Member = createParamDecorator(
     (_, ctx: ExecutionContext) => ctx.switchToHttp().getRequest<ContextRequest>().membership
 )
-export function staff(m: Membership) {
-    if (m.role === 'customer') throw new ForbiddenException()
+export function staff(member: Membership) {
+    if (member.role === 'customer') throw new ForbiddenException()
 }
-export function manager(m: Membership) {
-    if (m.role !== 'owner' && m.role !== 'admin') throw new ForbiddenException()
+
+export function manager(member: Membership) {
+    if (member.role !== 'owner' && member.role !== 'admin') throw new ForbiddenException()
 }
-export function owner(m: Membership) {
-    if (m.role !== 'owner') throw new ForbiddenException()
+
+export function owner(member: Membership) {
+    if (member.role !== 'owner') throw new ForbiddenException()
 }

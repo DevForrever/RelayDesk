@@ -25,11 +25,9 @@ Validation works with Zod, Valibot, ArkType or any other Standard Schema library
 
 A route handler can return a web `Response`, a `ReadableStream` or an async generator, and Nest streams it as it's produced (https://docs.nestjs.com/http/streaming-responses.md).
 
-Nest's packages are ESM only, and this project is ESM too: relative imports end in `.js`, `__dirname` doesn't exist (use `import.meta.dirname`), and tests run on Vitest, so mocks are `vi.fn()`, not `jest.fn()`.
+Nest's packages are ESM only, and this project is ESM too: relative imports end in `.js`, `__dirname` doesn't exist (use `import.meta.dirname`).
 
-The Nest API listens on `PORT` (4100 by default). The root module imports the feature modules. Unit tests run with `bun run test`; `bun run test:e2e` uses Node’s test runner, PostgreSQL and Playwright. See the README for setup.
-
-When a task says how to test, follow it. When it says nothing, cover the behaviour you change with focused tests rather than adding broad e2e suites.
+The Nest API listens on `PORT` (4100 by default). The root module imports the feature modules. Run `bun run typecheck`, `bun run lint` and `bun run build` to verify changes. Biome handles linting and formatting.
 
 ## Production data: NestJS Observe
 

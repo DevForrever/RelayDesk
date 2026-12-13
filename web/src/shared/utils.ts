@@ -1,7 +1,10 @@
-import { clsx, type ClassValue } from 'clsx'
-import { twMerge } from 'tailwind-merge'
-export function cn(...values: ClassValue[]) {
-    return twMerge(clsx(values))
+import type { SubmitEvent } from 'react'
+
+export function submitForm(submit: (form: FormData) => void) {
+    return (event: SubmitEvent<HTMLFormElement>) => {
+        event.preventDefault()
+        submit(new FormData(event.currentTarget))
+    }
 }
 
 export function formText(form: FormData, key: string) {

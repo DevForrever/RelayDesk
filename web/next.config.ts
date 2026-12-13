@@ -1,10 +1,10 @@
-import { fileURLToPath } from 'node:url'
 import type { NextConfig } from 'next'
 
 const config: NextConfig = {
     poweredByHeader: false,
-    output: 'standalone',
-    outputFileTracingRoot: fileURLToPath(new URL('../', import.meta.url)),
+    turbopack: {
+        rules: { '*.css': { loaders: ['@tailwindcss/turbopack'] } }
+    },
     async headers() {
         return [
             {

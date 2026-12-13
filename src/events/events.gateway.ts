@@ -1,7 +1,7 @@
-import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets'
 import type { OnGatewayInit } from '@nestjs/websockets'
-import type { Server } from 'socket.io'
+import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets'
 import { fromNodeHeaders } from 'better-auth/node'
+import type { Server } from 'socket.io'
 import { auth, config } from '../identity/auth.js'
 
 @WebSocketGateway({
@@ -28,6 +28,7 @@ export class EventsGateway implements OnGatewayInit {
             }
         })
     }
+
     refresh(ids: string[], resource: 'tickets' | 'membership' = 'tickets') {
         if (ids.length) this.server.to(ids).emit('refresh', resource)
     }

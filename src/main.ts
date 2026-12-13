@@ -1,9 +1,9 @@
 import 'reflect-metadata'
-import type { NestExpressApplication } from '@nestjs/platform-express'
-import { NestFactory } from '@nestjs/core'
 import { StandardSchemaValidationPipe } from '@nestjs/common'
+import { NestFactory } from '@nestjs/core'
+import type { NestExpressApplication } from '@nestjs/platform-express'
 import { toNodeHandler } from 'better-auth/node'
-import type { Request, Response, NextFunction } from 'express'
+import type { NextFunction, Request, Response } from 'express'
 import { AppModule } from './app.module.js'
 import { auth, config } from './identity/auth.js'
 
@@ -29,6 +29,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
         res.status(403).json({ message: 'Untrusted origin' })
         return
     }
+
     next()
 })
 app.getHttpAdapter().getInstance().all('/api/auth/*path', toNodeHandler(auth))
