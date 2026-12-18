@@ -1,6 +1,7 @@
-import type { CanActivate, ExecutionContext } from '@nestjs/common'
 import {
+    type CanActivate,
     createParamDecorator,
+    type ExecutionContext,
     ForbiddenException,
     Injectable,
     NotFoundException,
@@ -17,6 +18,11 @@ import { auth } from './auth.js'
 export type Actor = { id: string; email: string }
 export type Membership = typeof members.$inferSelect
 type ContextRequest = Request & { actor: Actor; membership: Membership }
+
+export function activeMembers(workspaceId: string) {
+    return and(eq(members.workspaceId, workspaceId), eq(members.active, true))
+}
+
 @Injectable()
 export class SessionGuard implements CanActivate {
     async canActivate(context: ExecutionContext) {
@@ -37,18 +43,20 @@ export class WorkspaceGuard implements CanActivate {
         const [member] = await db
             .select()
             .from(members)
-            .where(and(eq(members.userId, req.actor.id), eq(members.workspaceId, id.data), eq(members.active, true)))
+            .where(and(activeMembers(id.data), eq(members.userId, req.actor.id)))
         if (!member) throw new NotFoundException()
         req.membership = member
         return true
     }
 }
+
 export const CurrentUser = createParamDecorator(
     (_, ctx: ExecutionContext) => ctx.switchToHttp().getRequest<ContextRequest>().actor
 )
 export const Member = createParamDecorator(
     (_, ctx: ExecutionContext) => ctx.switchToHttp().getRequest<ContextRequest>().membership
 )
+
 export function staff(member: Membership) {
     if (member.role === 'customer') throw new ForbiddenException()
 }

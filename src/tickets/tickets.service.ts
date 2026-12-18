@@ -1,15 +1,18 @@
+import { isDeepStrictEqual } from 'node:util'
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
-import { and, arrayContains, asc, count, desc, eq, ilike, ne, or, sql } from 'drizzle-orm'
+import { and, arrayContains, asc, count, desc, eq, ilike, ne, or, type SQLWrapper, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import { db, type Transaction } from '../db/database.js'
 import { deliveries, entries, hooks, members, notices, tickets, user } from '../db/schema.js'
 // biome-ignore lint/style/useImportType: Nest needs the runtime constructor for dependency injection.
 import { EventsGateway } from '../events/events.gateway.js'
-import { type Membership, staff } from '../identity/access.js'
-import type { filters, newTicket, reply, update } from './tickets.schemas.js'
+import { activeMembers, type Membership, staff } from '../identity/access.js'
+import { type filters, type newTicket, type reply, update } from './tickets.schemas.js'
 
 type Ticket = typeof tickets.$inferSelect
 
+const updateFields = update.keyof().options
+const pageSize = 30
 const eventLabels = {
     'ticket.created': 'New ticket',
     'ticket.reply': 'New reply',
@@ -23,42 +26,52 @@ const visibleTickets = (member: Membership) =>
         member.role === 'customer' ? eq(tickets.requesterId, member.userId) : undefined
     )
 
+const activeStaff = (workspaceId: string) => and(activeMembers(workspaceId), ne(members.role, 'customer'))
+
+async function getTicket(member: Membership, id: string, tx?: Transaction) {
+    const where = and(visibleTickets(member), eq(tickets.id, id))
+    const query = (tx ?? db).select().from(tickets).where(where)
+    const [ticket] = await (tx ? query.for('update') : query)
+    if (!ticket) throw new NotFoundException()
+    return ticket
+}
+
 async function recordTicketEvent(
     tx: Transaction,
     member: Membership,
     ticket: Ticket,
     event: keyof typeof eventLabels,
-    internal = event === 'ticket.note'
+    includeRequester = event !== 'ticket.note'
 ) {
+    const { workspaceId, userId: actorId } = member
     const title = `${eventLabels[event]} · ${ticket.subject}`
     const audience = await tx
         .select({ id: members.userId })
         .from(members)
         .where(
             and(
-                eq(members.workspaceId, member.workspaceId),
-                eq(members.active, true),
-                or(ne(members.role, 'customer'), internal ? undefined : eq(members.userId, ticket.requesterId))
+                activeMembers(workspaceId),
+                or(ne(members.role, 'customer'), includeRequester ? eq(members.userId, ticket.requesterId) : undefined)
             )
         )
     const recipientIds = audience.map(({ id }) => id)
     const notifications = recipientIds
-        .filter((userId) => userId !== member.userId)
-        .map((userId) => ({ workspaceId: member.workspaceId, userId, ticketId: ticket.id, title }))
+        .filter((userId) => userId !== actorId)
+        .map((userId) => ({ workspaceId, userId, ticketId: ticket.id, title }))
     if (notifications.length) await tx.insert(notices).values(notifications)
-
-    const endpoints = await tx.select({ id: hooks.id }).from(hooks).where(eq(hooks.workspaceId, member.workspaceId))
-    if (!endpoints.length) return recipientIds
 
     const body = JSON.stringify({
         event,
-        workspaceId: member.workspaceId,
+        workspaceId,
         ticketId: ticket.id,
         number: ticket.number,
         status: ticket.status,
         occurredAt: new Date()
     })
-    await tx.insert(deliveries).values(endpoints.map(({ id }) => ({ hookId: id, body })))
+    await tx.execute(sql`
+        insert into ${deliveries} (hook_id, body)
+        select ${hooks.id}, ${body} from ${hooks} where ${hooks.workspaceId} = ${workspaceId}
+    `)
     return recipientIds
 }
 
@@ -67,26 +80,22 @@ export class TicketsService {
     constructor(private readonly events: EventsGateway) {}
 
     async list(member: Membership, filter: z.infer<typeof filters>) {
+        const { q, status, priority, category, tag, assignee, sort, page } = filter
         const where = and(
             visibleTickets(member),
-            filter.q
-                ? or(
-                      ilike(tickets.subject, `%${filter.q}%`),
-                      sql`${tickets.number}::text = ${filter.q.replace(/^#/, '')}`
-                  )
-                : undefined,
-            filter.status ? eq(tickets.status, filter.status) : undefined,
-            filter.priority ? eq(tickets.priority, filter.priority) : undefined,
-            filter.category ? eq(tickets.category, filter.category) : undefined,
-            filter.tag ? arrayContains(tickets.tags, [filter.tag]) : undefined,
-            filter.assignee ? eq(tickets.assigneeId, filter.assignee) : undefined
+            q ? or(ilike(tickets.subject, `%${q}%`), sql`${tickets.number}::text = ${q.replace(/^#/, '')}`) : undefined,
+            status ? eq(tickets.status, status) : undefined,
+            priority ? eq(tickets.priority, priority) : undefined,
+            category ? eq(tickets.category, category) : undefined,
+            tag ? arrayContains(tickets.tags, [tag]) : undefined,
+            assignee ? eq(tickets.assigneeId, assignee) : undefined
         )
         const order = {
             oldest: asc(tickets.createdAt),
             priority: desc(tickets.priority),
             recent: desc(tickets.updatedAt)
-        }[filter.sort]
-        const [items, [total]] = await Promise.all([
+        }[sort]
+        const [items, total] = await Promise.all([
             db
                 .select({
                     id: tickets.id,
@@ -103,19 +112,15 @@ export class TicketsService {
                 .innerJoin(user, eq(user.id, tickets.requesterId))
                 .where(where)
                 .orderBy(order, desc(tickets.number))
-                .limit(30)
-                .offset((filter.page - 1) * 30),
-            db.select({ value: count() }).from(tickets).where(where)
+                .limit(pageSize)
+                .offset((page - 1) * pageSize),
+            db.$count(tickets, where)
         ])
-        return { items, total: total.value }
+        return { items, total }
     }
 
     async detail(member: Membership, id: string) {
-        const [ticket] = await db
-            .select()
-            .from(tickets)
-            .where(and(visibleTickets(member), eq(tickets.id, id)))
-        if (!ticket) throw new NotFoundException()
+        const ticket = await getTicket(member, id)
         const thread = await db
             .select({
                 id: entries.id,
@@ -132,19 +137,13 @@ export class TicketsService {
     }
 
     async create(member: Membership, input: z.infer<typeof newTicket>) {
+        const { subject, category, body } = input
         const { ticket, recipientIds } = await db.transaction(async (tx) => {
             const [ticket] = await tx
                 .insert(tickets)
-                .values({
-                    workspaceId: member.workspaceId,
-                    requesterId: member.userId,
-                    subject: input.subject,
-                    category: input.category
-                })
+                .values({ workspaceId: member.workspaceId, requesterId: member.userId, subject, category })
                 .returning()
-            await tx
-                .insert(entries)
-                .values({ ticketId: ticket.id, authorId: member.userId, kind: 'reply', body: input.body })
+            await tx.insert(entries).values({ ticketId: ticket.id, authorId: member.userId, kind: 'reply', body })
             const recipientIds = await recordTicketEvent(tx, member, ticket, 'ticket.created')
             return { ticket, recipientIds }
         })
@@ -155,23 +154,19 @@ export class TicketsService {
     async reply(member: Membership, id: string, input: z.infer<typeof reply>) {
         if (input.kind === 'note') staff(member)
         const recipientIds = await db.transaction(async (tx) => {
-            const [ticket] = await tx
-                .select()
-                .from(tickets)
-                .where(and(visibleTickets(member), eq(tickets.id, id)))
-                .for('update')
-            if (!ticket) throw new NotFoundException()
+            const ticket = await getTicket(member, id, tx)
             const firstReply =
                 member.role !== 'customer' &&
                 ticket.requesterId !== member.userId &&
                 input.kind === 'reply' &&
                 !ticket.firstReplyAt
+            const now = new Date()
             await tx.insert(entries).values({ ticketId: id, authorId: member.userId, ...input })
             await tx
                 .update(tickets)
-                .set({ updatedAt: new Date(), ...(firstReply && { firstReplyAt: new Date() }) })
+                .set({ updatedAt: now, firstReplyAt: firstReply ? now : undefined })
                 .where(eq(tickets.id, id))
-            return recordTicketEvent(tx, member, ticket, input.kind === 'note' ? 'ticket.note' : 'ticket.reply')
+            return recordTicketEvent(tx, member, ticket, `ticket.${input.kind}`)
         })
         this.events.refresh(recipientIds)
         return { ok: true }
@@ -182,45 +177,31 @@ export class TicketsService {
         const recipientIds = await db.transaction(async (tx) => {
             if (input.assigneeId) {
                 const [person] = await tx
-                    .select()
+                    .select({ id: members.userId })
                     .from(members)
-                    .where(
-                        and(
-                            eq(members.workspaceId, member.workspaceId),
-                            eq(members.active, true),
-                            eq(members.userId, input.assigneeId),
-                            ne(members.role, 'customer')
-                        )
-                    )
+                    .where(and(activeStaff(member.workspaceId), eq(members.userId, input.assigneeId)))
                     .for('share')
                 if (!person) throw new BadRequestException('Choose a team member')
             }
-            const [current] = await tx
-                .select()
-                .from(tickets)
-                .where(and(visibleTickets(member), eq(tickets.id, id)))
-                .for('update')
-            if (!current) throw new NotFoundException()
-            const changes = Object.entries(input).filter(
-                ([key, value]) => JSON.stringify(current[key as keyof Ticket]) !== JSON.stringify(value)
+            const current = await getTicket(member, id, tx)
+            const changes = updateFields.filter(
+                (key) => input[key] !== undefined && !isDeepStrictEqual(current[key], input[key])
             )
             if (!changes.length) return []
-            const statusChanged = input.status !== undefined && input.status !== current.status
+
+            const statusChanged = changes.includes('status')
             const updates: Partial<typeof tickets.$inferInsert> = { ...input, updatedAt: new Date() }
-            if (statusChanged) updates.resolvedAt = input.status === 'resolved' ? new Date() : null
+            if (statusChanged) updates.resolvedAt = input.status === 'resolved' ? updates.updatedAt : null
             const [ticket] = await tx.update(tickets).set(updates).where(eq(tickets.id, id)).returning()
-            await tx.insert(entries).values({
-                ticketId: id,
-                authorId: member.userId,
-                kind: 'change',
-                body: changes
-                    .map(
-                        ([key, value]) =>
-                            `${key} → ${Array.isArray(value) ? value.join(', ') : (value ?? 'unassigned')}`
-                    )
-                    .join(' · ')
+            const history = changes.map((key) => {
+                const value = input[key]
+                const label = Array.isArray(value) ? value.join(', ') : (value ?? 'unassigned')
+                return `${key} → ${label}`
             })
-            return recordTicketEvent(tx, member, ticket, 'ticket.updated', !statusChanged)
+            await tx
+                .insert(entries)
+                .values({ ticketId: id, authorId: member.userId, kind: 'change', body: history.join(' · ') })
+            return recordTicketEvent(tx, member, ticket, 'ticket.updated', statusChanged)
         })
         this.events.refresh(recipientIds)
         return { ok: true }
@@ -228,6 +209,8 @@ export class TicketsService {
 
     async analytics(member: Membership) {
         staff(member)
+        const averageMinutes = (end: SQLWrapper) =>
+            sql<number | null>`avg(extract(epoch from (${end} - ${tickets.createdAt})) / 60)::float8`
         const [[summary], trend, workload] = await Promise.all([
             db
                 .select({
@@ -235,12 +218,8 @@ export class TicketsService {
                     open: sql<number>`count(*) filter(where status='open')::int`,
                     pending: sql<number>`count(*) filter(where status='pending')::int`,
                     resolved: sql<number>`count(*) filter(where status='resolved')::int`,
-                    responseMinutes: sql<
-                        number | null
-                    >`avg(extract(epoch from (first_reply_at - created_at)) / 60)::float8`,
-                    resolutionMinutes: sql<
-                        number | null
-                    >`avg(extract(epoch from (resolved_at - created_at)) / 60)::float8`
+                    responseMinutes: averageMinutes(tickets.firstReplyAt),
+                    resolutionMinutes: averageMinutes(tickets.resolvedAt)
                 })
                 .from(tickets)
                 .where(visibleTickets(member)),
@@ -265,13 +244,7 @@ export class TicketsService {
                         ne(tickets.status, 'resolved')
                     )
                 )
-                .where(
-                    and(
-                        eq(members.workspaceId, member.workspaceId),
-                        eq(members.active, true),
-                        ne(members.role, 'customer')
-                    )
-                )
+                .where(activeStaff(member.workspaceId))
                 .groupBy(user.id, user.name)
                 .orderBy(desc(count(tickets.id)), asc(user.name))
         ])

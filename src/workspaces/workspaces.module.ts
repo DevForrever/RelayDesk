@@ -1,19 +1,19 @@
 import { Body, Controller, Delete, Get, Module, Param, Patch, Post, UseGuards } from '@nestjs/common'
 import { z } from 'zod'
 import { EventsModule } from '../events/events.module.js'
-import type { Actor, Membership } from '../identity/access.js'
-import { CurrentUser, Member, SessionGuard, WorkspaceGuard } from '../identity/access.js'
+import { type Actor, CurrentUser, Member, type Membership, SessionGuard, WorkspaceGuard } from '../identity/access.js'
 import { WorkspacesService } from './workspaces.service.js'
 
 const space = z.strictObject({ name: z.string().trim().min(1).max(80) })
 const settings = space
+    .extend({ portalOpen: z.boolean() })
     .partial()
-    .extend({ portalOpen: z.boolean().optional() })
     .refine((value) => Object.keys(value).length > 0)
 const role = z.enum(['agent', 'admin', 'customer'])
 const invitation = z.strictObject({ email: z.email().toLowerCase().max(254), role })
 const change = z.strictObject({ role })
 const token = z.strictObject({ token: z.string().regex(/^[0-9a-f]{64}$/) })
+
 @Controller('api/workspaces')
 @UseGuards(SessionGuard)
 class WorkspacesController {
@@ -46,7 +46,7 @@ class TeamController {
     }
 
     @Delete('members/:id') remove(@Member() member: Membership, @Param('id') id: string) {
-        return this.spaces.remove(member, id)
+        return this.spaces.updateMember(member, id, { active: false })
     }
 
     @Get('members') members(@Member() member: Membership) {
@@ -58,7 +58,7 @@ class TeamController {
         @Param('id') id: string,
         @Body({ schema: change }) body: z.infer<typeof change>
     ) {
-        return this.spaces.changeRole(member, id, body.role)
+        return this.spaces.updateMember(member, id, body)
     }
 
     @Post('invitations') invite(

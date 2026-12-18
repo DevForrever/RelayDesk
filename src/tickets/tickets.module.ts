@@ -1,8 +1,7 @@
 import { Body, Controller, Get, Module, Param, Patch, Post, Query, UseGuards } from '@nestjs/common'
 import { z } from 'zod'
 import { EventsModule } from '../events/events.module.js'
-import type { Membership } from '../identity/access.js'
-import { Member, SessionGuard, WorkspaceGuard } from '../identity/access.js'
+import { Member, type Membership, SessionGuard, WorkspaceGuard } from '../identity/access.js'
 import { filters, newTicket, reply, update } from './tickets.schemas.js'
 import { TicketsService } from './tickets.service.js'
 

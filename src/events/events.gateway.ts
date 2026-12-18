@@ -1,13 +1,12 @@
 import type { OnGatewayInit } from '@nestjs/websockets'
 import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets'
 import { fromNodeHeaders } from 'better-auth/node'
-import type { Server } from 'socket.io'
+import type { Server, ServerOptions } from 'socket.io'
 import { auth, config } from '../identity/auth.js'
 
-@WebSocketGateway({
+@WebSocketGateway<Partial<ServerOptions>>({
     transports: ['websocket'],
-    allowRequest: (req: { headers: { origin?: string } }, callback: (error: string | null, allowed: boolean) => void) =>
-        callback(null, req.headers.origin === config.WEB_ORIGIN)
+    allowRequest: (req, callback) => callback(null, req.headers.origin === config.WEB_ORIGIN)
 })
 export class EventsGateway implements OnGatewayInit {
     @WebSocketServer() server!: Server

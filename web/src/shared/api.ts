@@ -30,14 +30,15 @@ export async function api<T = unknown>(
 export function useAction<T, V = void>(
     affected: readonly QueryKey[],
     mutationFn: (body: V) => Promise<T>,
-    after?: (value: T) => void
+    after?: (value: T, input: V) => void
 ) {
     const client = useQueryClient()
     return useMutation({
+        mutationKey: affected[0],
         mutationFn,
-        onSuccess: async (value) => {
+        onSettled: async (value, error, input) => {
             await Promise.all(affected.map((queryKey) => client.invalidateQueries({ queryKey })))
-            after?.(value)
+            if (!error && value !== undefined) after?.(value, input)
         }
     })
 }

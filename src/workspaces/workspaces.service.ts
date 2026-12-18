@@ -8,32 +8,15 @@ import {
     ServiceUnavailableException
 } from '@nestjs/common'
 import { and, asc, eq, gt, ne, or } from 'drizzle-orm'
-import { db, type Transaction } from '../db/database.js'
+import { db } from '../db/database.js'
 import { invites, members, notices, tickets, user, workspaces } from '../db/schema.js'
 // biome-ignore lint/style/useImportType: Nest needs the runtime constructor for dependency injection.
 import { EventsGateway } from '../events/events.gateway.js'
-import { type Actor, type Membership, manager, owner, staff } from '../identity/access.js'
+import { type Actor, activeMembers, type Membership, manager, owner, staff } from '../identity/access.js'
 import { config, sendMail } from '../identity/auth.js'
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 type InviteRole = Exclude<Membership['role'], 'owner'>
-
-function activeNonOwner(workspaceId: string, userId: string) {
-    return and(
-        eq(members.workspaceId, workspaceId),
-        eq(members.userId, userId),
-        eq(members.active, true),
-        ne(members.role, 'owner')
-    )
-}
-
-async function clearStaffAccess(tx: Transaction, workspaceId: string, userId: string) {
-    await tx
-        .update(tickets)
-        .set({ assigneeId: null })
-        .where(and(eq(tickets.workspaceId, workspaceId), eq(tickets.assigneeId, userId)))
-    await tx.delete(notices).where(and(eq(notices.workspaceId, workspaceId), eq(notices.userId, userId)))
-}
 
 @Injectable()
 export class WorkspacesService {
@@ -90,7 +73,7 @@ export class WorkspacesService {
             .select({ id: user.id, name: user.name, email: user.email, role: members.role })
             .from(members)
             .innerJoin(user, eq(user.id, members.userId))
-            .where(and(eq(members.workspaceId, member.workspaceId), eq(members.active, true)))
+            .where(activeMembers(member.workspaceId))
             .orderBy(asc(user.name))
     }
 
@@ -109,7 +92,7 @@ export class WorkspacesService {
             })
             .returning({ id: invites.id })
         const link = new URL('/join', config.WEB_ORIGIN)
-        link.hash = new URLSearchParams({ invite: token }).toString()
+        link.hash = `invite=${token}`
         try {
             await sendMail(email, 'Your RelayDesk invitation', link.href)
         } catch {
@@ -168,39 +151,33 @@ export class WorkspacesService {
         })
     }
 
-    async changeRole(member: Membership, id: string, role: InviteRole) {
+    async updateMember(member: Membership, userId: string, change: { role: InviteRole } | { active: false }) {
         owner(member)
-        if (id === member.userId) throw new BadRequestException('Owner role is fixed')
+        const { workspaceId, userId: ownerId } = member
+        const removing = 'active' in change
+        if (userId === ownerId) {
+            throw new BadRequestException(removing ? 'Owner access is fixed' : 'Owner role is fixed')
+        }
         await db.transaction(async (tx) => {
             const [updated] = await tx
                 .update(members)
-                .set({ role })
-                .where(activeNonOwner(member.workspaceId, id))
+                .set(change)
+                .where(and(activeMembers(workspaceId), eq(members.userId, userId), ne(members.role, 'owner')))
                 .returning({ userId: members.userId })
-            if (!updated) throw new ForbiddenException()
-            if (role === 'customer') await clearStaffAccess(tx, member.workspaceId, id)
+            if (!updated) throw removing ? new NotFoundException() : new ForbiddenException()
+            if (removing || change.role === 'customer') {
+                await tx
+                    .update(tickets)
+                    .set({ assigneeId: null })
+                    .where(and(eq(tickets.workspaceId, workspaceId), eq(tickets.assigneeId, userId)))
+                await tx.delete(notices).where(and(eq(notices.workspaceId, workspaceId), eq(notices.userId, userId)))
+            }
+            if (removing) {
+                const email = tx.select({ email: user.email }).from(user).where(eq(user.id, userId))
+                await tx.delete(invites).where(and(eq(invites.workspaceId, workspaceId), eq(invites.email, email)))
+            }
         })
-        this.events.refresh([id, member.userId], 'membership')
-        return { ok: true }
-    }
-
-    async remove(member: Membership, id: string) {
-        owner(member)
-        if (id === member.userId) throw new BadRequestException('Owner access is fixed')
-        await db.transaction(async (tx) => {
-            const [person] = await tx
-                .update(members)
-                .set({ active: false })
-                .where(activeNonOwner(member.workspaceId, id))
-                .returning({ userId: members.userId })
-            if (!person) throw new NotFoundException()
-            await clearStaffAccess(tx, member.workspaceId, id)
-            const [identity] = await tx.select({ email: user.email }).from(user).where(eq(user.id, id))
-            await tx
-                .delete(invites)
-                .where(and(eq(invites.workspaceId, member.workspaceId), eq(invites.email, identity.email)))
-        })
-        this.events.refresh([member.userId, id], 'membership')
+        this.events.refresh([ownerId, userId], 'membership')
         return { ok: true }
     }
 }

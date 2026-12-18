@@ -1,12 +1,12 @@
 import { Body, Controller, Delete, Get, Module, Param, Patch, Post, UseGuards } from '@nestjs/common'
 import { z } from 'zod'
-import type { Membership } from '../identity/access.js'
-import { Member, SessionGuard, WorkspaceGuard } from '../identity/access.js'
+import { Member, type Membership, SessionGuard, WorkspaceGuard } from '../identity/access.js'
 import { EventsGateway } from './events.gateway.js'
 import { NotificationsService } from './notifications.service.js'
 import { WebhooksService } from './webhooks.js'
 
 const endpoint = z.strictObject({ url: z.url().max(2048) })
+
 @Controller('api/workspaces/:wid')
 @UseGuards(SessionGuard, WorkspaceGuard)
 class EventsController {

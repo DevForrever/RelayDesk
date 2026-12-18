@@ -10,7 +10,8 @@ export async function destination(raw: string) {
     if (url.protocol !== 'https:' || url.username || url.password || url.hash || (url.port && url.port !== '443'))
         throw new BadRequestException('Use a public HTTPS endpoint on port 443')
     const host = url.hostname.replace(/^\[|\]$/g, '')
-    const ips = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true }).catch(() => [])
+    const family = isIP(host)
+    const ips = family ? [{ address: host, family }] : await lookup(host, { all: true }).catch(() => [])
     if (!ips.length || ips.some((ip) => ipaddr.process(ip.address).range() !== 'unicast'))
         throw new BadRequestException('Endpoint must resolve to a public address')
     return { url, ip: ips[0] }

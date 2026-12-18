@@ -41,13 +41,13 @@ export const auth = betterAuth({
         enabled: true,
         minPasswordLength: 10,
         requireEmailVerification: true,
-        sendResetPassword: async ({ user, url }) => sendMail(user.email, 'Reset your RelayDesk password', url),
+        sendResetPassword: ({ user, url }) => sendMail(user.email, 'Reset your RelayDesk password', url),
         revokeSessionsOnPasswordReset: true
     },
     emailVerification: {
         sendOnSignUp: true,
         autoSignInAfterVerification: true,
-        sendVerificationEmail: async ({ user, url }) => sendMail(user.email, 'Verify your RelayDesk email address', url)
+        sendVerificationEmail: ({ user, url }) => sendMail(user.email, 'Verify your RelayDesk email address', url)
     },
     rateLimit: { enabled: true },
     advanced: { useSecureCookies: production, ipAddress: { ipAddressHeaders: ['x-relaydesk-client-ip'] } }

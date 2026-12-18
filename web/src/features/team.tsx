@@ -1,40 +1,92 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link2, Trash2, UserPlus } from 'lucide-react'
 import { useState } from 'react'
-import { base, date, type Person, roles, type Workspace } from '@/entities/desk'
+import { base, canManage, date, type Person, roles, useMembers, type Workspace } from '@/entities/desk'
 import { api, useAction } from '@/shared/api'
-import { Button } from '@/shared/ui/button'
-import { Empty, ErrorLine, Field, Heading, Loading } from '@/shared/ui/common'
+import { Button, IconButton } from '@/shared/ui/button'
+import {
+    Avatar,
+    Empty,
+    ErrorLine,
+    Field,
+    FormPanel,
+    Heading,
+    inlineForm,
+    Loading,
+    listRow,
+    RowText
+} from '@/shared/ui/common'
 import { CopyValue } from '@/shared/ui/copy-value'
 import { submitForm } from '@/shared/utils'
 
+type Invitation = Pick<Person, 'id' | 'email' | 'role'> & { expiresAt: string }
+
 export function Team({ space, customers = false }: { space: Workspace; customers?: boolean }) {
     const path = base(space)
-    const canManage = space.role === 'owner' || space.role === 'admin'
-    const members = useQuery({ queryKey: ['members', space.id], queryFn: () => api<Person[]>(`${path}/members`) })
+    const owner = space.role === 'owner'
+    const invitesKey = ['invites', space.id]
+    const invitesPath = `${path}/invitations`
+    const showInvites = canManage(space) && !customers
+    const members = useMembers(space)
     const invitations = useQuery({
-        queryKey: ['invites', space.id],
-        queryFn: () =>
-            api<{ id: string; email: string; role: Person['role']; expiresAt: string }[]>(`${path}/invitations`),
-        enabled: canManage && !customers
+        queryKey: invitesKey,
+        queryFn: () => api<Invitation[]>(invitesPath),
+        enabled: showInvites
     })
-    const invite = useAction([['invites', space.id]], (form: FormData) =>
-        api<{ url: string }>(`${path}/invitations`, 'POST', Object.fromEntries(form))
+    const invite = useAction([invitesKey], (form: FormData) =>
+        api<{ url: string }>(invitesPath, 'POST', Object.fromEntries(form))
     )
     const [removing, setRemoving] = useState('')
     const memberQueries = ['members', 'tickets', 'analytics', 'thread'].map((key) => [key, space.id])
     const removeMember = useAction(
-        [...memberQueries, ['invites', space.id]],
+        [...memberQueries, invitesKey],
         (id: string) => api(`${path}/members/${id}`, 'DELETE'),
         () => setRemoving('')
     )
     const change = useAction(memberQueries, ({ id, role }: { id: string; role: string }) =>
         api(`${path}/members/${id}`, 'PATCH', { role })
     )
-    const revoke = useAction([['invites', space.id]], (id: string) => api(`${path}/invitations/${id}`, 'DELETE'))
-    const people = members.data?.filter((person) =>
-        customers ? person.role === 'customer' : person.role !== 'customer'
-    )
+    const revoke = useAction([invitesKey], (id: string) => api(`${invitesPath}/${id}`, 'DELETE'))
+    const people = members.data?.filter((person) => (person.role === 'customer') === customers)
+
+    function memberControls({ id, name, role }: Person) {
+        if (!owner || role === 'owner') {
+            return <span className='rounded-md bg-soft px-2 py-1 text-[11px] font-bold'>{roles[role]}</span>
+        }
+        return (
+            <>
+                <select
+                    className='w-auto max-w-37.5 text-xs mobile:max-w-28'
+                    aria-label={`Role ${name}`}
+                    value={role}
+                    disabled={change.isPending}
+                    onChange={(e) => change.mutate({ id, role: e.target.value })}
+                >
+                    <option value='admin'>{roles.admin}</option>
+                    <option value='agent'>{roles.agent}</option>
+                    <option value='customer'>{roles.customer}</option>
+                </select>
+                {removing === id ? (
+                    <div className='flex flex-col gap-1 text-xs'>
+                        <button
+                            type='button'
+                            className='font-bold text-danger hover:underline'
+                            disabled={removeMember.isPending}
+                            onClick={() => removeMember.mutate(id)}
+                        >
+                            Revoke access
+                        </button>
+                        <button type='button' onClick={() => setRemoving('')}>
+                            Cancel
+                        </button>
+                    </div>
+                ) : (
+                    <IconButton icon={Trash2} label={`Remove ${name}`} onClick={() => setRemoving(id)} />
+                )}
+            </>
+        )
+    }
+
     return (
         <>
             <Heading
@@ -45,80 +97,26 @@ export function Team({ space, customers = false }: { space: Workspace; customers
                         : 'Manage team members, roles and invitations.'
                 }
             />
-            <section className='panel form-panel'>
-                <h3>{customers ? 'Workspace customers' : 'Team members'}</h3>
+            <FormPanel title={customers ? 'Workspace customers' : 'Team members'}>
                 <ErrorLine error={members.error ?? change.error ?? removeMember.error} />
-                {members.isLoading ? (
-                    <Loading />
-                ) : people?.length ? (
-                    people.map((person) => (
-                        <div className='list-row' key={person.id}>
-                            <span className='avatar'>{person.name.slice(0, 1)}</span>
-                            <div className='min-w-0 flex-1'>
-                                <strong>{person.name}</strong>
-                                <small>{person.email}</small>
-                            </div>
-                            {space.role === 'owner' && person.role !== 'owner' ? (
-                                <select
-                                    aria-label={`Role ${person.name}`}
-                                    value={person.role}
-                                    disabled={change.isPending}
-                                    onChange={(e) => change.mutate({ id: person.id, role: e.target.value })}
-                                >
-                                    {(['admin', 'agent', 'customer'] as const).map((r) => (
-                                        <option key={r} value={r}>
-                                            {roles[r]}
-                                        </option>
-                                    ))}
-                                </select>
-                            ) : (
-                                <span className='pill'>{roles[person.role]}</span>
-                            )}
-                            {space.role === 'owner' &&
-                                person.role !== 'owner' &&
-                                (removing === person.id ? (
-                                    <div className='confirm-remove flex flex-col gap-1 text-[12px]'>
-                                        <button
-                                            type='button'
-                                            className='text-link'
-                                            onClick={() => removeMember.mutate(person.id)}
-                                        >
-                                            Revoke access
-                                        </button>
-                                        <button type='button' onClick={() => setRemoving('')}>
-                                            Cancel
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <Button
-                                        variant='ghost'
-                                        size='icon'
-                                        aria-label={`Remove ${person.name}`}
-                                        onClick={() => setRemoving(person.id)}
-                                    >
-                                        <Trash2 />
-                                    </Button>
-                                ))}
-                        </div>
-                    ))
-                ) : (
-                    members.data && <Empty title='No customers yet' />
-                )}
-            </section>
-            {canManage && !customers && (
-                <section className='panel form-panel'>
-                    <h3>
-                        <UserPlus />
-                        Invite a member
-                    </h3>
-                    <form className='inline-form flex flex-wrap items-end gap-3' onSubmit={submitForm(invite.mutate)}>
-                        <Field label='Email address'>
-                            <input required name='email' type='email' placeholder='you@company.com' />
-                        </Field>
+                {members.isLoading && <Loading />}
+                {people?.map((person) => (
+                    <div className={listRow} key={person.id}>
+                        <Avatar name={person.name} />
+                        <RowText title={person.name}>{person.email}</RowText>
+                        {memberControls(person)}
+                    </div>
+                ))}
+                {people?.length === 0 && <Empty title='No customers yet' />}
+            </FormPanel>
+            {showInvites && (
+                <FormPanel icon={UserPlus} title='Invite a member'>
+                    <form className={inlineForm} onSubmit={submitForm(invite.mutate)}>
+                        <Field label='Email address' required name='email' type='email' placeholder='you@company.com' />
                         <Field label='Role'>
                             <select name='role' defaultValue='agent'>
                                 <option value='agent'>{roles.agent}</option>
-                                {space.role === 'owner' && <option value='admin'>{roles.admin}</option>}
+                                {owner && <option value='admin'>{roles.admin}</option>}
                                 <option value='customer'>{roles.customer}</option>
                             </select>
                         </Field>
@@ -129,41 +127,31 @@ export function Team({ space, customers = false }: { space: Workspace; customers
                     <ErrorLine error={invite.error ?? invitations.error ?? revoke.error} />
                     {invite.data && <CopyValue value={invite.data.url} label='Invitation link · expires in 7 days' />}
                     {!!invitations.data?.length && (
-                        <div className='pending-list'>
+                        <div className='mt-3.5'>
                             <h4>Pending invitations</h4>
                             {invitations.data.map((invitation) => (
-                                <div className='list-row' key={invitation.id}>
-                                    <div className='min-w-0 flex-1'>
-                                        <strong>{invitation.email}</strong>
-                                        <small>
-                                            {roles[invitation.role]} · expires {date(invitation.expiresAt)}
-                                        </small>
-                                    </div>
-                                    {(space.role === 'owner' || invitation.role !== 'admin') && (
-                                        <Button
-                                            aria-label={`Revoke invitation for ${invitation.email}`}
-                                            variant='ghost'
-                                            size='icon'
+                                <div className={listRow} key={invitation.id}>
+                                    <RowText title={invitation.email}>
+                                        {roles[invitation.role]} · expires {date(invitation.expiresAt)}
+                                    </RowText>
+                                    {(owner || invitation.role !== 'admin') && (
+                                        <IconButton
+                                            icon={Trash2}
+                                            label={`Revoke invitation for ${invitation.email}`}
                                             disabled={revoke.isPending}
                                             onClick={() => revoke.mutate(invitation.id)}
-                                        >
-                                            <Trash2 />
-                                        </Button>
+                                        />
                                     )}
                                 </div>
                             ))}
                         </div>
                     )}
-                </section>
+                </FormPanel>
             )}
             {customers && space.portalOpen && (
-                <section className='panel form-panel'>
-                    <h3>
-                        <Link2 />
-                        Customer portal
-                    </h3>
+                <FormPanel icon={Link2} title='Customer portal'>
                     <CopyValue label='Customer portal link' value={`${location.origin}/join?portal=${space.id}`} />
-                </section>
+                </FormPanel>
             )}
         </>
     )

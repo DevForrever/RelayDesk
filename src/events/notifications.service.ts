@@ -11,19 +11,24 @@ const previousLabels = new Map([
     ['Внутренняя заметка', 'Internal note'],
     ['Изменения в обращении', 'Ticket updated']
 ])
+
+const recipient = ({ workspaceId, userId }: Membership) =>
+    and(eq(notices.workspaceId, workspaceId), eq(notices.userId, userId))
+
 @Injectable()
 export class NotificationsService {
     async list(member: Membership) {
         const rows = await db
             .select()
             .from(notices)
-            .where(and(eq(notices.workspaceId, member.workspaceId), eq(notices.userId, member.userId)))
+            .where(recipient(member))
             .orderBy(desc(notices.createdAt))
             .limit(100)
         return rows.map((row) => {
             const end = row.title.indexOf(' · ')
+            if (end < 0) return row
             const label = previousLabels.get(row.title.slice(0, end))
-            return label && end >= 0 ? { ...row, title: label + row.title.slice(end) } : row
+            return label ? { ...row, title: label + row.title.slice(end) } : row
         })
     }
 
@@ -31,13 +36,7 @@ export class NotificationsService {
         await db
             .update(notices)
             .set({ read: true })
-            .where(
-                and(
-                    eq(notices.workspaceId, member.workspaceId),
-                    eq(notices.userId, member.userId),
-                    eq(notices.read, false)
-                )
-            )
+            .where(and(recipient(member), eq(notices.read, false)))
         return { ok: true }
     }
 }
